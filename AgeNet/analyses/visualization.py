@@ -15,7 +15,7 @@ class NetworkVisualizer:
         if hasattr(environment, "_buildings"): self._buildings = environment._buildings
         else: self._buildings = []
 
-        self.topology = NetworkTopology(environment)
+        self.topology = NetworkTopology()
 
         fig, self.ax = plt.subplots(figsize=(14,14))
         fig.subplots_adjust(left=0.05, bottom=0.05, right=0.95, top=0.95, wspace=None, hspace=None)

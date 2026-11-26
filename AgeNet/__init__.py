@@ -6,8 +6,8 @@ from .environments.geometry import do_intersect
 
 from .environments.physics.mobility import MobilityModel, NonMarkovian
 
+from .communication.neighbor import BaseNeighborFinder, GeometricNeighborFinder
 from .communication.channel import ChannelModel
-from .communication.neighbor_finder import NeighborFinder
 from .communication.radio   import RadioModel
 from .communication.request_policy  import RadiusRequestPolicy
 

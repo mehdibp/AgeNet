@@ -5,7 +5,6 @@ import networkx as nx
 from typing import List, Any
 
 from AgeNet.core import Agent
-from AgeNet.environments import Environment
 from AgeNet.analyses import NetworkMetrics, NetworkTopology
 
 
@@ -16,11 +15,11 @@ class ResultExporter:
     """
 
     # ---------------------------------------------------------------------------------------
-    def __init__(self, environment: Environment):
+    def __init__(self):
         self.averaged_results: List[List[Any]] = []
         self.particle_results: List[List[List[Any]]] = []
 
-        self.topology = NetworkTopology(environment)
+        self.topology = NetworkTopology()
         self.metrics  = NetworkMetrics()
 
 
@@ -107,3 +106,4 @@ class ResultExporter:
         """ Clear all stored results. """
         self.averaged_results.clear()
         self.particle_results.clear()
+

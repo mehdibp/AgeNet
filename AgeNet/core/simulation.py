@@ -1,17 +1,17 @@
 import numpy as np
 from typing import List
+
 from .agent import Agent
-from AgeNet.environments import *
+from AgeNet.environments import Environment
+from AgeNet.communication import BaseNeighborFinder
 
 
 class AgentSimulator:
     # ----------------------------------------------------------------------------------
-    def __init__(self, agent: Agent, Functions: List[bool] = [True, True, True], obstacles = []):
+    def __init__(self, agent: Agent, neighbor_finder: BaseNeighborFinder, Functions: List[bool]=[True, True, True]):
 
         self.agent = agent
-        self.hamiltonian_ = self.agent.energy
-
-        self.obstacles  = obstacles
+        self.neighbor_finder = neighbor_finder
 
         # Enable or disable different functions (different features) ------------------------
         self.moving, self.requesting, self.training = Functions
@@ -25,8 +25,8 @@ class AgentSimulator:
         # call self.EnvChange(environment)
 
         # 2. Observe state
-        self.agent.update_neighbors(all_agents)
-        state = self.agent.observe(self.obstacles)
+        self._update_neighbors(all_agents)
+        state = self.agent.observe()
         hamiltonian_before = self.agent.energy
         state = [s+1 for s in state]
 
@@ -35,8 +35,8 @@ class AgentSimulator:
         self.agent.apply_action(action)
 
         # 4. Observe next state
-        self.agent.update_neighbors(all_agents)
-        self.agent.observe(self.obstacles)
+        self._update_neighbors(all_agents)
+        self.agent.observe()
         hamiltonian_after = self.agent.energy
 
         # 5. Reward
@@ -44,7 +44,7 @@ class AgentSimulator:
 
         # 6. Metropolis-like flip
         self.agent.flip_radius(-reward)
-        next_state = self.agent.resync_after_flip(self.obstacles)
+        next_state = self._resync_after_flip()
         next_state = [s+1 for s in next_state]
 
         # 7. Remember transition
@@ -55,12 +55,39 @@ class AgentSimulator:
         if self.training  : self.agent.learn(steps_per_train)
 
 
-
-class AgentsSimulator(AgentSimulator):
     # ----------------------------------------------------------------------------------
-    def __init__(self, environment: Environment, agents: List[Agent], Functions: List[bool] = [True, True, True]):
+    def _update_neighbors(self, all_agents: List[Agent]):
+        all_neighbors = self.neighbor_finder.neighbors(self.agent, all_agents)
+        self.agent.update_neighbors(all_neighbors)
+
+    # ----------------------------------------------------------------------------------
+    def _resync_after_flip(self) -> np.ndarray:
+        """
+        Cheaply refresh k/neighbors/energy after flip_radius() changes agent.r, WITHOUT a full O(N)
+        neighbor rescan: the finder only re-filters the incoming list that is already known.
+        """
+        agent = self.agent
+        agent.bidirectional_neighbors = self.neighbor_finder.reconnect(agent, agent.incoming_neighbors, agent.r)
+        return agent.observe()
+
+
+
+class AgentsSimulator:
+    # ----------------------------------------------------------------------------------
+    def __init__(self, environment: Environment, agents: List[Agent], neighbor_finder: BaseNeighborFinder,
+                 Functions: List[bool] = [True, True, True]):
+
+        if not isinstance(neighbor_finder, BaseNeighborFinder):
+            raise TypeError("AgentsSimulator(environment, agents, neighbor_finder, Functions): "
+                            f"`neighbor_finder` must be a BaseNeighborFinder, got {type(neighbor_finder).__name__}")
+        if not neighbor_finder.supports_what_if:
+            raise TypeError(f"{type(neighbor_finder).__name__} cannot answer 'what if my radius were r?' (the effect of "
+                            "a radius is only visible in the next observation), which AgentsSimulator needs. "
+                            "Use SynchronousAgentsSimulator with it.")
+
         self.agents_simulator: List[AgentSimulator] = []
         self.environment = environment
+        self.neighbor_finder = neighbor_finder
 
         for agent in agents: 
             self.add_agent(agent, Functions)
@@ -80,7 +107,7 @@ class AgentsSimulator(AgentSimulator):
 
     # ----------------------------------------------------------------------------------
     def add_agent(self, agent: Agent, Functions: List[bool] = [True, True, True]):
-        agent_simulator = AgentSimulator(agent, Functions, self.environment._build_bounds)
+        agent_simulator = AgentSimulator(agent, self.neighbor_finder, Functions)
         self.agents_simulator.append(agent_simulator)
 
     # ----------------------------------------------------------------------------------

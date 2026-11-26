@@ -1,9 +1,10 @@
 import numpy as np
 from typing import List, Tuple
 
-from AgeNet.communication import RadioModel, ChannelModel, NeighborFinder, RadiusRequestPolicy
+from AgeNet.communication import RadiusRequestPolicy
 from AgeNet.learning import create_brain, StateExtractor, Hamiltonian, RadiusController
 from .action_policies import BasePolicy, FixedRadiusPolicy, KNNPolicy, MinDegreePolicy
+Neighbor = Tuple["Agent", float]
 
 
 
@@ -14,7 +15,6 @@ class Agent:
         entity: Tuple,
         alphas: Tuple,
         brain_parameters: List,
-        communication_parameters: List[float],
         action_policy_parameters: List = ['RL'],
 
         brain_type: str = "dqn",
@@ -22,19 +22,12 @@ class Agent:
     ):
         
         self.id = agent_id
-        
-
-        # -------- communication --------
-        absorption, base_delay, max_delay = communication_parameters
-        self.radio           = RadioModel(self, base_delay, max_delay)
-        self.channel         = ChannelModel(self, absorption)
-        self.neighbor_finder = NeighborFinder(self)
 
         # -------- learning --------
         self.hamiltonian_model  = Hamiltonian(alphas)
         self.send_request       = RadiusRequestPolicy(self, self.hamiltonian_model)
         self.radius_controller  = RadiusController(self)
-        self.state              = StateExtractor(self, self.channel)
+        self.state              = StateExtractor(self)
         self.brain              = create_brain(brain_type, *brain_parameters, **(brain_kwargs or {}))
 
         self.action_policy = self._build_policy(action_policy_parameters)
@@ -42,8 +35,9 @@ class Agent:
         # -------- bookkeeping --------
         self.position, self.speed, self.direction, self.roadId = entity
 
-        self.neighbors          = []
-        self.incoming_neighbors = []
+        self.incoming_neighbors      = []
+        self.outgoing_neighbors      = []
+        self.bidirectional_neighbors = []
         self.delta_r = 0.
         
         self.r   = 1.0
@@ -58,20 +52,9 @@ class Agent:
     def update_physical_state(self, position, speed, direction, roadId):
         self.position, self.speed, self.direction, self.roadId = position, speed, direction, roadId
 
-    def update_neighbors(self, all_agents: List["Agent"]):
-        self.incoming_neighbors, self.neighbors = self.neighbor_finder.neighbors(all_agents)
-
-    def resync_after_flip(self, obstacles):
-        """
-        Cheaply refresh k/neighbors/energy after flip_radius() changes self.r, WITHOUT a
-        full O(N) neighbor rescan. Re-filters the already-computed incoming_neighbors list
-        (O(degree)) and recomputes k/rho from it via observe().
-
-        incoming_neighbors only depends on OTHER agents' radii, which flip does not touch,
-        so it's still valid; only the two-way "connected" filter needs updating.
-        """
-        self.neighbors = self.neighbor_finder.reconnect(self.incoming_neighbors, self.r)
-        return self.observe(obstacles)
+    def update_neighbors(self, all_neighbors: Tuple[List[Neighbor], List[Neighbor], List[Neighbor]]):
+        """ Called by whoever owns the neighbor finder (the simulator). Both are lists of (Agent, distance). """
+        self.incoming_neighbors, self.outgoing_neighbors, self.bidirectional_neighbors = all_neighbors
 
     def decide_request(self):
         self.r = self.send_request.decide(self.incoming_neighbors)
@@ -95,10 +78,10 @@ class Agent:
         return action
 
     def hamiltonian(self) -> float:
-        return self.hamiltonian_model(self.k, self.r, self.neighbors)
+        return self.hamiltonian_model(self.k, self.r, self.bidirectional_neighbors)
 
-    def observe(self, obstacles):
-        self.k, self.r, self.rho = self.state.mystate(obstacles)
+    def observe(self):
+        self.k, self.r, self.rho = self.state.mystate()
         return np.array([self.k, self.r, self.rho], dtype=np.float32)
 
 
