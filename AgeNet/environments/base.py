@@ -96,13 +96,19 @@ class Environment(BaseEnvironment, ABC):
         self._entities: Dict[str, Entity] = {}
         self._buildings    = []
         self._build_bounds = []
+
+        self._started  = False
+        self._finished = False
         self._time: float = 0.0
 
     # lifecycle -----------------------------------------------------------------------------
-    def start(self): self._time = 0.0
-    def close(self): self._entities.clear()
+    def start(self): self._started = True ; self._time = 0.0
+    def close(self): self._started = False; self._entities.clear()
     def reset(self): self.close(); self.start()
     def step (self): pass
+
+    @property
+    def finished(self) -> bool: return self._finished
 
     # agent queries - Public API (used by controller / state extractor) ---------------------
     def get_entity_ids(self) -> List[str]   :

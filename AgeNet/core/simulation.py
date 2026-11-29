@@ -1,5 +1,5 @@
 import numpy as np
-from typing import List
+from typing import Callable, List
 
 from .agent import Agent
 from AgeNet.environments import Environment
@@ -15,10 +15,11 @@ class AgentSimulator:
 
         # Enable or disable different functions (different features) ------------------------
         self.moving, self.requesting, self.training = Functions
+        self._previous = None       # (state, action, hamiltonian) of its last decision (synchronous mode only)
 
 
     # ----------------------------------------------------------------------------------
-    def step(self, all_agents: List[Agent], steps_per_train: int=10):
+    def step_immediate(self, all_agents: List[Agent], steps_per_train: int=10):
         """ Executes ONE logical time step for the agent. """
 
         # 1. Physical environment change
@@ -54,6 +55,32 @@ class AgentSimulator:
         if self.requesting: self.agent.decide_request()
         if self.training  : self.agent.learn(steps_per_train)
 
+    # ----------------------------------------------------------------------------------
+    def step_delayed(self, steps_per_train: int=10):
+        """
+        SYNCHRONOUS: decide on a neighbor snapshot that is already set (by AgentsSimulator). The effect of
+        the new radius is not known yet, so the reward belongs to the PREVIOUS decision: what has
+        happened since then. The Metropolis-like flip is applied one step late for the same reason.
+        """
+        agent = self.agent
+
+        state       = agent.observe()
+        hamiltonian = agent.energy
+        state       = [s+1 for s in state]
+
+        if self._previous is not None:
+            previous_state, previous_action, previous_hamiltonian = self._previous
+
+            reward = -(hamiltonian - previous_hamiltonian)
+            agent.remember(previous_state, previous_action, reward, state)
+            if self.training: agent.learn(steps_per_train)
+            agent.flip_radius(-reward)
+
+        action = agent.act(state)
+        agent.apply_action(action)
+        if self.requesting: agent.decide_request()
+
+        self._previous = (state, action, hamiltonian)
 
     # ----------------------------------------------------------------------------------
     def _update_neighbors(self, all_agents: List[Agent]):
@@ -75,35 +102,85 @@ class AgentSimulator:
 class AgentsSimulator:
     # ----------------------------------------------------------------------------------
     def __init__(self, environment: Environment, agents: List[Agent], neighbor_finder: BaseNeighborFinder,
-                 Functions: List[bool] = [True, True, True]):
-
-        if not isinstance(neighbor_finder, BaseNeighborFinder):
-            raise TypeError("AgentsSimulator(environment, agents, neighbor_finder, Functions): "
-                            f"`neighbor_finder` must be a BaseNeighborFinder, got {type(neighbor_finder).__name__}")
-        if not neighbor_finder.supports_what_if:
-            raise TypeError(f"{type(neighbor_finder).__name__} cannot answer 'what if my radius were r?' (the effect of "
-                            "a radius is only visible in the next observation), which AgentsSimulator needs. "
-                            "Use SynchronousAgentsSimulator with it.")
+                 Functions: List[bool]=[True, True, True], synchronous: bool=False, agent_factory: Callable| None=None):
 
         self.agents_simulator: List[AgentSimulator] = []
-        self.environment = environment
+        self.environment     = environment
         self.neighbor_finder = neighbor_finder
+        self.synchronous     = synchronous
+        self.agent_factory   = agent_factory
+
+        self._has_run_once = False          # synchronous: has the first snapshot been processed?
 
         for agent in agents: 
             self.add_agent(agent, Functions)
 
 
     # ----------------------------------------------------------------------------------
-    def run(self, agents: List[Agent], steps_per_train: int=10):
+    def run(self, steps_per_train: int=10):
+        """ One step of the world and of all agents. Returns False when the environment has finished. """
+
+        if self.synchronous: return self._run_synchronous(steps_per_train)
+
         self.environment.step()
-        
-        order = list(self.agents_simulator)
+        if self.environment.finished: return
+        self._follow_entities()
+
+        agents = self.agents
+        order  = list(self.agents_simulator)
         np.random.shuffle(order)
- 
+
         for simulator in order:
             position, speed, direction, roadId = self.environment.get_entity(simulator.agent.id)
             simulator.agent.update_physical_state(position, speed, direction, roadId)
-            simulator.step(agents, steps_per_train)
+            simulator.step_immediate(agents, steps_per_train)
+
+    # ----------------------------------------------------------------------------------
+    def _run_synchronous(self, steps_per_train: int):
+        # The first call decides on the world as it is (environment.start() of OMNeT++ has already received
+        # its first observation); from then on every call first advances the world.
+        if self._has_run_once:
+            self.environment.step()
+            if self.environment.finished: return
+
+        self._has_run_once = True
+
+        self._follow_entities()
+        agents = self.agents
+
+        # Phase 1: everybody takes over the SAME snapshot.
+        for agent in agents:
+            agent.update_physical_state( *self.environment.get_entity(agent.id) )
+        for agent in agents:
+            agent.update_neighbors( self.neighbor_finder.neighbors(agent, agents) )
+
+        # Phase 2: everybody decides. The new radii are in agent.r; with OMNeT++ the main loop hands them over
+        for simulator in self.agents_simulator:
+            simulator.step_delayed(steps_per_train)
+
+    # ----------------------------------------------------------------------------------
+    def _follow_entities(self):
+        """ With an agent_factory: one agent per entity of the environment (by id). """
+        if self.agent_factory is None: return
+
+        ids     = self.environment.get_entity_ids()
+        present = set(ids)
+
+        # remove -------------------
+        simulators_to_remove: List[AgentSimulator] = []
+        for sim in self.agents_simulator:
+            if sim.agent.id not in present:
+                simulators_to_remove.append(sim)
+        for simulator in simulators_to_remove:
+            self.remove_agent(simulator.agent)
+
+        # add ----------------------
+        known = { sim.agent.id for sim in self.agents_simulator }
+        for entity_id in ids:
+            if entity_id not in known:
+                entity = self.environment.get_entity(entity_id)
+                agent = self.agent_factory(entity_id, entity)
+                self.add_agent(agent)
 
     # ----------------------------------------------------------------------------------
     def add_agent(self, agent: Agent, Functions: List[bool] = [True, True, True]):
@@ -115,3 +192,11 @@ class AgentsSimulator:
         self.agents_simulator = [ sim for sim in self.agents_simulator if sim.agent is not agent ]
 
 
+    # ----------------------------------------------------------------------------------
+    @property
+    def agents(self) -> List[Agent]:
+        return [ sim.agent for sim in self.agents_simulator ]
+
+    @property
+    def finished(self) -> bool:
+        return self.environment.finished

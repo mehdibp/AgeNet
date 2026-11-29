@@ -34,7 +34,8 @@ class OmnetEnvironment(Environment):
         self.accept_timeout = accept_timeout
         self.read_timeout   = read_timeout
 
-        self._started = False
+        self._started  = False
+        self._finished = False
         self._net_bounds: Tuple[float, float, float, float] | None = None
 
 
@@ -44,7 +45,8 @@ class OmnetEnvironment(Environment):
         if self._started: return
 
         bridge.start(self.host, self.port, self.accept_timeout, self.read_timeout)
-        self._started = True
+        self._started  = True
+        self._finished = False
 
         self._load_network_bounds()
         self.step()
@@ -62,16 +64,17 @@ class OmnetEnvironment(Environment):
         self.close()
         self.start()
 
-    def step(self) -> bool:
+    def step(self):
         """
         Advance the simulation by one cycle: send the queued actions, wait for new data.
         Returns False when OMNeT++ has finished.
         """
+        if not self._started or self._finished: return
+
         running = bridge.simulationStep()
-        if not running: return False
+        if not running: self._finished = True; return
 
         self._cache_step_data()
-        return True
 
 
     # geometry ------------------------------------------------------------------------------

@@ -16,9 +16,9 @@ class GeometricNeighborFinder(BaseNeighborFinder):
     (and SumoEnvironment, which has no network simulator behind it).
 
     It also owns the model of the medium: if a `channel` and some `obstacles` are given, a two-way link
-    (`neighbors` / `reconnect`) must additionally survive the obstacles between the two agents.
-    `incoming_neighbors` and `outgoing_neighbors` stay purely geometric (distance inside the radius),
-    exactly as before.
+    (`bidirectional_neighbors` / `neighbors` / `reconnect`) must additionally survive the obstacles
+    between the two agents. `incoming_neighbors` and `outgoing_neighbors` stay purely geometric
+    (distance inside the radius).
 
         GeometricNeighborFinder()                                     # no obstacles
         GeometricNeighborFinder(ChannelModel(absorption), obstacles)  # obstacles = environment._build_bounds
@@ -76,10 +76,22 @@ class GeometricNeighborFinder(BaseNeighborFinder):
         
     # ---------------------------------------------------------------------------------------
     def neighbors(self, agent: "Agent", all_agents: List["Agent"]) -> Tuple[List[Neighbor], List[Neighbor], List[Neighbor]]:
-        incoming  = self.incoming_neighbors(agent, all_agents)
-        outgoing  = self.outgoing_neighbors(agent, all_agents)
-        connected = self.bidirectional_neighbors(agent, all_agents)
+        # ONE scan for all three lists (the distance is computed once per pair), instead of calling the
+        # three methods above, which would scan all agents three times.
+        incoming, outgoing, connected = [], [], []
 
+        for other in all_agents:
+            if other is agent: continue
+
+            distance = self._distance(agent, other)
+            hears_me = distance <= agent.r          # my message reaches him
+            i_hear   = distance <= other.r          # his message reaches me
+
+            if i_hear  : incoming.append( (other, distance) )
+            if hears_me: outgoing.append( (other, distance) )
+            if i_hear and hears_me: connected.append( (other, distance) )
+
+        connected = self._through_obstacles(agent, agent.r, connected)
         return incoming, outgoing, connected
 
     # ---------------------------------------------------------------------------------------

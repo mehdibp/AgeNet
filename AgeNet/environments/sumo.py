@@ -39,7 +39,8 @@ class SumoEnvironment(Environment):
         self.step_length = step_length
         self.seed = seed
 
-        self._started = False
+        self._started  = False
+        self._finished = False
 
         self._net_bounds: Tuple[float, float, float, float] | None = None   # network bounds
 
@@ -53,7 +54,8 @@ class SumoEnvironment(Environment):
         if self.seed is not None: cmd += ["--seed", str(self.seed)]
 
         traci.start(cmd)
-        self._started = True
+        self._started  = True
+        self._finished = False
 
         self._load_network_bounds()
         self.step()  
@@ -71,8 +73,13 @@ class SumoEnvironment(Environment):
 
     def step(self):
         """Advance simulation by one step."""
+        if not self._started or self._finished: return
+
         traci.simulationStep()
         self._cache_step_data()
+
+        if traci.simulation.getTime()>=traci.simulation.getOption("end") or traci.simulation.getMinExpectedNumber()==0: 
+            self._finished = True
 
 
     # geometry ------------------------------------------------------------------------------

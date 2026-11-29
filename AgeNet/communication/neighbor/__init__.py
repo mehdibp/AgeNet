@@ -1,2 +1,3 @@
-from .base import BaseNeighborFinder
+from .base import BaseNeighborFinder, RemoteNeighbor
 from .geometric import GeometricNeighborFinder
+from .observed import ObservedNeighborFinder
